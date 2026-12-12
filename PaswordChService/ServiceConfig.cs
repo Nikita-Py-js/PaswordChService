@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 
@@ -78,6 +78,7 @@ namespace PaswordChService
         public bool OtpUseApi { get; set; } = false;
         public string OtpApiUrl { get; set; } = "";
         public string OtpApiKey { get; set; } = "";
+        public int? OtpMaxViews { get; set; }
         public int OtpApiTtlMinutes { get; set; } = 1440;
         public bool OtpFallbackToPlain { get; set; } = true;
         public string OtpPublicBaseUrl { get; set; } = "";
@@ -195,6 +196,12 @@ namespace PaswordChService
             // ============================================================
             //  Финальная подстановка путей: если пусто — берём из Paths.cs
             // ============================================================
+            var views = ini.ReadString("OneTimePassword", "MaxViews", "").Trim();
+            if (views.Length > 0)
+            {
+                int limit;
+                cfg.OtpMaxViews = int.TryParse(views, out limit) && limit > 0 ? limit : 1;
+            }
             cfg.CsvPath = UseOr(cfg.CsvPath, Paths.CsvPath);
             cfg.ArchivePath = UseOr(cfg.ArchivePath, Paths.ArchiveDir);
             cfg.LogPath = UseOr(cfg.LogPath, Paths.LogsDir);

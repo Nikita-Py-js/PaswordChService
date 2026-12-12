@@ -23,6 +23,20 @@ namespace PaswordChService
             AutoLog = true;
         }
 
+        // Потоки службы могут работать параллельно. Обновлятору нужен исключительный доступ.
+        internal static FileStream TryBeginWork()
+        {
+            try
+            {
+                return File.Open(Path.Combine(Paths.InstallDir, "PaswordChService.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) == 32)
+            {
+                return null;
+            }
+        }
+
         protected override void OnStart(string[] args)
         {
             try
@@ -58,6 +72,11 @@ namespace PaswordChService
                             $"проверка каждые {_config.CheckIntervalMinutes} мин, режим={_config.Mode}");
 
                 _stopEvent = new ManualResetEvent(false);
+
+                using (var lease = TryBeginWork())
+                {
+                    if (lease == null) throw new InvalidOperationException("Выполняется обновление службы.");
+                }
 
                 _worker = new Thread(WorkerLoop) { IsBackground = true, Name = "PaswordChWorker" };
                 _worker.Start();
@@ -153,8 +172,16 @@ namespace PaswordChService
                         Logger.Info($"Наступил срок смены паролей (интервал {_config.IntervalDays} дн.). Запускаю цикл.");
                         try
                         {
-                            processor.RunOnce();
-                            SaveLastRun(DateTime.Now);
+                            using (var lease = TryBeginWork())
+                            {
+                                if (lease == null)
+                                {
+                                    if (_stopEvent.WaitOne(TimeSpan.FromSeconds(5))) break;
+                                    continue;
+                                }
+                                processor.RunOnce();
+                                SaveLastRun(DateTime.Now);
+                            }
                             Logger.Info($"Дата следующей смены: {DateTime.Now.AddDays(_config.IntervalDays):yyyy-MM-dd HH:mm}");
                         }
                         catch (Exception ex)

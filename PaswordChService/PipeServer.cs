@@ -168,8 +168,13 @@ namespace PaswordChService
                     {
                         var parts = line.Split(new[] { '|' }, 2);
                         var target = parts.Length > 1 ? parts[1].Trim() : "";
-                        var response = ProcessChange(clientFull, target);
-                        SafeWriteLine(writer, response, ref broken);
+                        using (var lease = PaswordChService.TryBeginWork())
+                        {
+                            var response = lease == null
+                                ? "ERR|Служба обновляется. Повторите позже."
+                                : ProcessChange(clientFull, target);
+                            SafeWriteLine(writer, response, ref broken);
+                        }
                         if (broken) break;
                     }
                     else if (line.StartsWith("RUN", StringComparison.OrdinalIgnoreCase))
@@ -177,7 +182,15 @@ namespace PaswordChService
                         // RUN|<user1;user2;...>  или  RUN|  (все)
                         var parts = line.Split(new[] { '|' }, 2);
                         var payload = parts.Length > 1 ? parts[1].Trim() : "";
-                        ProcessRun(clientFull, payload, writer, ref broken);
+                        using (var lease = PaswordChService.TryBeginWork())
+                        {
+                            if (lease == null)
+                            {
+                                SafeWriteLine(writer, "FATAL|Служба обновляется. Повторите позже.", ref broken);
+                                SafeWriteLine(writer, "DONE", ref broken);
+                            }
+                            else ProcessRun(clientFull, payload, writer, ref broken);
+                        }
                         if (broken) break;
                     }
                     else

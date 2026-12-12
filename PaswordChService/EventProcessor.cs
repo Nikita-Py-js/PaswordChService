@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -258,6 +258,7 @@ namespace PaswordChService
 
             string url = null;
             string apiError = null;
+            OneTimePasswordResult result = null;
 
             try
             {
@@ -266,7 +267,7 @@ namespace PaswordChService
                     _cfg.OtpApiKey,
                     _cfg.OtpIgnoreSslErrors))
                 {
-                    var result = client.CreateLink(newPassword, _cfg.OtpApiTtlMinutes);
+                    result = client.CreateLink(newPassword, _cfg.OtpApiTtlMinutes, _cfg.OtpMaxViews);
                     url = result != null ? result.Url : null;
                 }
 
@@ -298,8 +299,8 @@ namespace PaswordChService
                 return;
             }
 
-            Logger.Info($"Ссылка на пароль для {username}: {url}");
-            _mailer.SendUserPasswordLink(email, username, url);
+            Logger.Info($"Ссылка создана, лимит просмотров: {result.MaxViews}");
+            _mailer.SendUserPasswordLink(email, username, url, result.MaxViews, result.ExpiresMinutes);
             Thread.Sleep(1500);
         }
 

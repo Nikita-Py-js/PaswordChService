@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Mail;
@@ -269,13 +269,13 @@ namespace PaswordChService
             return EmailTemplate.Render(tpl, values);
         }
 
-        /// <summary>HTML-письмо пользователю со ссылкой на одноразовый пароль.</summary>
-        public void SendUserPasswordLink(string to, string userName, string passwordUrl)
+        /// <summary>HTML-письмо пользователю со ссылкой на пароль.</summary>
+        public void SendUserPasswordLink(string to, string userName, string passwordUrl, int maxViews, int ttlMinutes)
         {
             string html;
             try
             {
-                html = BuildUserEmailLink(userName, passwordUrl);
+                html = BuildUserEmailLink(userName, passwordUrl, maxViews, ttlMinutes);
             }
             catch (Exception ex)
             {
@@ -288,7 +288,7 @@ namespace PaswordChService
             { "CompanyName",       _cfg.CompanyName },
         });
 
-                Send(to, subjFallback, "Ссылка для получения пароля (действует один раз): " + passwordUrl);
+                Send(to, subjFallback, $"Срок действия ссылки: {ttlMinutes} мин. Лимит просмотров: {maxViews}. Каждое обновление страницы расходует просмотр. " + passwordUrl);
                 return;
             }
 
@@ -302,7 +302,7 @@ namespace PaswordChService
             SendMessage(to, subject, html, isHtml: true);
         }
 
-        private string BuildUserEmailLink(string userName, string passwordUrl)
+        private string BuildUserEmailLink(string userName, string passwordUrl, int maxViews, int ttlMinutes)
         {
             var tpl = EmailTemplate.Load("EmailUserLink.html");
 
@@ -311,7 +311,19 @@ namespace PaswordChService
             values["UserName"] = EmailTemplate.Html(userName);
             values["PasswordUrl"] = EmailTemplate.Html(passwordUrl);
             values["Date"] = DateTime.Now.ToString("dd.MM.yyyy HH:mm");
-            values["TtlMinutes"] = _cfg.OtpApiTtlMinutes.ToString();
+            values["TtlMinutes"] = ttlMinutes.ToString();
+            values["MaxViews"] = maxViews.ToString();
+
+            // Обновлятор сохраняет локальные шаблоны. Поддерживаем и штатный шаблон 1.2.
+            if (!tpl.Contains("{{MaxViews}}"))
+            {
+                tpl = tpl.Replace("Одноразовая ссылка", "Ссылка для получения пароля");
+                tpl = System.Text.RegularExpressions.Regex.Replace(tpl,
+                    @"Ссылка действует один раз и \{\{TtlMinutes\}\} минут\. После первого открытия\s+она уничтожается\.",
+                    "Срок действия: {{TtlMinutes}} мин. Лимит просмотров: {{MaxViews}}. Обновление страницы расходует просмотр.");
+                if (!tpl.Contains("{{MaxViews}}"))
+                    tpl = "<p>Лимит просмотров: {{MaxViews}}. Срок действия: {{TtlMinutes}} мин.</p>" + tpl;
+            }
 
             return EmailTemplate.Render(tpl, values);
         }

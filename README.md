@@ -1,5 +1,20 @@
 # PaswordChService
 
+## Версия 1.3.0
+
+В существующей секции `[OneTimePassword]` файла my.ini укажите желаемый лимит для новых ссылок:
+
+```ini
+[OneTimePassword]
+MaxViews=3
+```
+
+Значение 1 оставляет один просмотр. Без параметра применяется лимит IIS, неверное значение заменяется единицей. [passwordApi](https://github.com/Nikita-Py-js/passwordApi) ограничивает число открытий настройкой MaxViews сайта. Письмо отражает фактический лимит и время действия. Для старого API без maxViews указывается один просмотр.
+
+Обновите сайт IIS до обновления службы. Существующие настройки и файлы писем не перезаписываются. В собственном шаблоне EmailUserLink.html используйте {{MaxViews}} и {{TtlMinutes}}. Удалите из него фиксированный текст про один просмотр. Для штатного шаблона 1.2 предусмотрено преобразование при отправке.
+
+При ручной замене службы остановите её после завершения текущих операций, сохраните копию старого EXE, замените файл и восстановите исходное состояние. Для последующих обновлений доступен [единый обновлятор](https://github.com/Nikita-Py-js/PaswordChGui/tree/master/updater).
+
 [![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-blue.svg)](https://dotnet.microsoft.com/download/dotnet-framework/net48)
 [![Platform](https://img.shields.io/badge/platform-Windows%20Server%202016%2B-lightgrey.svg)](#системные-требования)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
