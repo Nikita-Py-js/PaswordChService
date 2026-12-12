@@ -1,0 +1,25 @@
+﻿name: Publish PaswordChService v1.3.0
+on:
+  push:
+    branches: [codex/publish-v1.3.0]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish checked assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: artifacts
+        run: |
+          sha256sum --check <<'EOF'
+          321285367a1078fd31c1c90a5b58268015c1a914563c191913444b089280b824  PaswordChService.exe
+          4f6dff5a47d28a46c82e29b369b2efb98d6f957a273cd9c015fa7b58e640de39  EmailUserLink.html
+          f5af2836787ee9a2db62578653b0e763d4536c1d7a16bc76997b6ed0716de4fd  OneTimePassword.example.ini
+          EOF
+          gh release create v1.3.0 --verify-tag --latest --title "PaswordChService 1.3.0" --notes 'Для новых ссылок можно задать MaxViews в секции [OneTimePassword] файла my.ini. Лимит и срок действия в письме берутся из ответа API. Не заменяйте рабочий my.ini примером. Поддерживается единый обновлятор.' PaswordChService.exe EmailUserLink.html OneTimePassword.example.ini
