@@ -1,4 +1,4 @@
-﻿# Конфигурация `my.ini`
+# Конфигурация `my.ini`
 
 ← [Назад к README](../README.md) · [← Установка](INSTALL.md) · [Далее: Команды →](COMMANDS.md)
 
@@ -174,7 +174,33 @@ ProtectedUsers=Administrator;efsol_it;efsol_dc
 [Paths]
 ArchivePath=D:\PaswordChBackup\Archive
 ```
+## [OneTimePassword]
 
+При `UseApi=true` служба запрашивает у API ссылку с ограниченным числом просмотров.
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `UseApi` | `false` | Использовать API ссылок |
+| `ApiUrl` | (пусто) | URL корня API, например `https://localhost:4431/passwordapi` |
+| `ApiKey` | (пусто) | Ключ API из `Web.config` веб-сервиса |
+| `PublicBaseUrl` | (пусто) | Публичный адрес для ссылок в письмах (если пусто — берётся из ответа API) |
+| `MaxViews` | лимит сайта | Число просмотров от 1 до лимита MaxViews в Web.config. Для старого API всегда один просмотр. |
+| `TtlMinutes` | `1440` | Время жизни ссылки в минутах (по умолчанию 24 часа) |
+| `FallbackToPlain` | `true` | Отправлять обычное письмо с паролем при сбое API |
+| `IgnoreSslErrors` | `false` | Игнорировать ошибки валидации SSL-сертификата (для самоподписанных) |
+
+### Пример
+
+```ini
+[OneTimePassword]
+UseApi=true
+ApiUrl=https://localhost/passwordapi
+ApiKey=ваш-ключ
+PublicBaseUrl=https://client.as.esit.info/passwordapi
+TtlMinutes=1440
+MaxViews=3
+FallbackToPlain=true
+IgnoreSslErrors=false
 ---
 
 ## Шифрование секретов
