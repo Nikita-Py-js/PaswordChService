@@ -46,11 +46,21 @@ namespace PaswordChService
         /// Иначе — только перечисленные.
         /// </summary>
         public List<PasswordChangeResult> RunOnce(IEnumerable<string> onlyUsernames = null)
+            => RunCycle(onlyUsernames, false, null);
+
+        internal void RunExpiryCheck(WaitHandle stop)
+        {
+            if (_cfg.AutoChangeBeforeExpiry) RunCycle(null, true, stop);
+        }
+
+        private List<PasswordChangeResult> RunCycle(IEnumerable<string> onlyUsernames, bool expiryOnly, WaitHandle stop)
         {
             var results = new List<PasswordChangeResult>();
             var sync = new object();
 
-            var mode = onlyUsernames == null ? "все пользователи" : "выборочно";
+            int skipped = 0, checkFailures = 0;
+            var mode = expiryOnly ? "проверка срока действия паролей" :
+                onlyUsernames == null ? "все пользователи" : "выборочно";
             Logger.Info($"=== Начало цикла обработки ({mode}) ===");
 
             // --- Читаем CSV в словарь username → email ---
@@ -84,7 +94,7 @@ namespace PaswordChService
                 {
                     if (_cfg.IsProtectedUser(kv.Key))
                     {
-                        Logger.Warn($"Пропущен защищённый логин (автоцикл): {kv.Key}");
+                        if (!expiryOnly) Logger.Warn($"Пропущен защищённый логин (автоцикл): {kv.Key}");
                         continue;
                     }
                     targets.Add(Tuple.Create(kv.Value, kv.Key));
@@ -134,18 +144,30 @@ namespace PaswordChService
             {
                 Parallel.ForEach(targets, new ParallelOptions { MaxDegreeOfParallelism = 3 }, t =>
                 {
+                    if (expiryOnly && stop.WaitOne(0)) return;
                     var email = t.Item1;
                     var username = t.Item2;
                     var res = new PasswordChangeResult { Username = username, Email = email };
                     try
                     {
                         var newPassword = GeneratePassword(_cfg.PasswordLength);
-                        res.NewPassword = newPassword;
-
-                        if (_pwdMgr.ChangePassword(username, newPassword, out var err))
+                        var outcome = _pwdMgr.ChangePassword(username, newPassword, expiryOnly, out var err);
+                        if (outcome == PasswordManager.Outcome.Skipped)
                         {
+                            Interlocked.Increment(ref skipped);
+                            return;
+                        }
+                        if (outcome == PasswordManager.Outcome.CheckFailed)
+                        {
+                            Interlocked.Increment(ref checkFailures);
+                            Logger.Warn($"Не удалось проверить срок пароля для '{username}': {err}. Смена пропущена.");
+                            return;
+                        }
+                        if (outcome == PasswordManager.Outcome.Changed)
+                        {
+                            res.NewPassword = newPassword;
                             res.Success = true;
-                            Logger.Info($"Пароль изменён: {username}");
+                            Logger.Info($"Пароль изменён: {username}" + (expiryOnly ? " (до истечения менее 48 ч)" : ""));
 
                             if (_cfg.SendEmailsToUsers && string.IsNullOrWhiteSpace(email))
                             {
@@ -215,7 +237,7 @@ namespace PaswordChService
                 catch (Exception ex) { Logger.Error("Ошибка архивации", ex); }
 
                 // В режиме полного цикла отправляем отчёт админам.
-                if (onlyUsernames == null)
+                if (onlyUsernames == null && !expiryOnly)
                 {
                     try
                     {
@@ -238,7 +260,8 @@ namespace PaswordChService
                 Logger.Warn("Ошибки сохранены: " + errFile);
             }
 
-            Logger.Info($"=== Цикл завершён. Паролей изменено: {successes.Count}, ошибок смены: {errors.Count}. " +
+            var expiryInfo = expiryOnly ? $"Без смены: {skipped}, ошибок проверки: {checkFailures}. " : "";
+            Logger.Info($"=== Цикл завершён. {expiryInfo}Паролей изменено: {successes.Count}, ошибок смены: {errors.Count}. " +
                         $"Писем принято SMTP: {successes.Count(r => r.SmtpAccepted == true)}, " +
                         $"без подтверждения: {successes.Count(r => r.SmtpAccepted == false)} ===");
             return results.OrderBy(r => r.Username).ToList();

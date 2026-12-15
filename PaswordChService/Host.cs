@@ -637,7 +637,15 @@ namespace PaswordChService
             try
             {
                 var cfg = ServiceConfig.Load(Paths.IniPath);
-                var path = Paths.LastRunFile;
+                Console.WriteLine(cfg.AutoChangeBeforeExpiry
+                    ? $"Смена при остатке менее 48 часов. Проверка каждые {cfg.CheckIntervalMinutes} мин."
+                    : "Смена перед истечением срока отключена.");
+                if (!cfg.EnableScheduledChange)
+                {
+                    Console.WriteLine("Массовая смена по расписанию отключена.");
+                    return;
+                }
+                var path = Path.Combine(cfg.LogPath, "lastrun.txt");
 
                 if (!File.Exists(path))
                 {

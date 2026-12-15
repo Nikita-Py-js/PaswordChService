@@ -28,6 +28,8 @@ namespace PaswordChService
         //  [Service]
         // ================================================================
         public int IntervalDays { get; set; } = 30;
+        public bool EnableScheduledChange { get; set; } = true;
+        public bool AutoChangeBeforeExpiry { get; set; }
         public int CheckIntervalMinutes { get; set; } = 15;
         public int LogArchiveHours { get; set; } = 24;
 
@@ -145,6 +147,11 @@ namespace PaswordChService
 
                 // [Service]
                 IntervalDays = ini.ReadInt("Service", "IntervalDays", 30),
+                // Старые конфигурации без ключа сохраняют массовую смену.
+                // Ошибка в явно заданном значении не должна включить её случайно.
+                EnableScheduledChange = string.Equals(ini.ReadString("Service", "EnableScheduledChange", "true"),
+                    "true", StringComparison.OrdinalIgnoreCase),
+                AutoChangeBeforeExpiry = ini.ReadBool("Service", "AutoChangeBeforeExpiry", false),
                 CheckIntervalMinutes = ini.ReadInt("Service", "CheckIntervalMinutes", 15),
                 LogArchiveHours = ini.ReadInt("Service", "LogArchiveHours", 24),
 
@@ -209,6 +216,10 @@ namespace PaswordChService
             cfg.LogPath = UseOr(cfg.LogPath, Paths.LogsDir);
             cfg.ErrorUsersPath = UseOr(cfg.ErrorUsersPath, Paths.ErrorsDir);
 
+            if (cfg.CheckIntervalMinutes <= 0 || cfg.CheckIntervalMinutes > int.MaxValue / 60000)
+                throw new InvalidDataException("CheckIntervalMinutes должен быть от 1 до 35791.");
+            if (cfg.EnableScheduledChange && cfg.IntervalDays <= 0)
+                throw new InvalidDataException("Для массовой смены нужен IntervalDays больше нуля.");
             return cfg;
         }
 

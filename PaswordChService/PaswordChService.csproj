@@ -63,6 +63,7 @@
     <Compile Include="Logger.cs" />
     <Compile Include="OneTimePasswordClient.cs" />
     <Compile Include="PasswordManager.cs" />
+    <Compile Include="PasswordExpiry.cs" />
     <Compile Include="Paths.cs" />
     <Compile Include="PipeServer.cs" />
     <Compile Include="Program.cs">

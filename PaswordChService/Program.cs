@@ -136,11 +136,14 @@ namespace PaswordChService
             }
         }
 
-        private bool IsTimeToRun()
+        internal enum ScheduledWork { None, Full, Expiry }
+
+        internal static ScheduledWork SelectWork(ServiceConfig config, DateTime lastRun, DateTime now)
         {
-            var last = GetLastRun();
-            if (last == DateTime.MinValue) return true;
-            return (DateTime.Now - last).TotalDays >= _config.IntervalDays;
+            if (config.EnableScheduledChange &&
+                (lastRun == DateTime.MinValue || (now - lastRun).TotalDays >= config.IntervalDays))
+                return ScheduledWork.Full;
+            return config.AutoChangeBeforeExpiry ? ScheduledWork.Expiry : ScheduledWork.None;
         }
 
         private void SaveLastRun(DateTime when)
@@ -160,39 +163,36 @@ namespace PaswordChService
         {
             var processor = new EventProcessor(_config);
 
-            Logger.Info($"Служба запущена. Смена паролей раз в {_config.IntervalDays} дн. " +
-                        $"Проверка — каждые {_config.CheckIntervalMinutes} мин.");
+            Logger.Info($"Массовая смена: {_config.EnableScheduledChange}. " +
+                        $"Смена перед истечением срока: {_config.AutoChangeBeforeExpiry}. " +
+                        $"Интервал проверки: {_config.CheckIntervalMinutes} мин.");
 
             while (!_stopEvent.WaitOne(0))
             {
                 try
                 {
-                    if (IsTimeToRun())
+                    var lastRun = _config.EnableScheduledChange ? GetLastRun() : DateTime.MinValue;
+                    var work = SelectWork(_config, lastRun, DateTime.Now);
+                    if (work != ScheduledWork.None)
                     {
-                        Logger.Info($"Наступил срок смены паролей (интервал {_config.IntervalDays} дн.). Запускаю цикл.");
-                        try
+                        using (var lease = TryBeginWork())
                         {
-                            using (var lease = TryBeginWork())
+                            if (lease == null)
                             {
-                                if (lease == null)
-                                {
-                                    if (_stopEvent.WaitOne(TimeSpan.FromSeconds(5))) break;
-                                    continue;
-                                }
+                                if (_stopEvent.WaitOne(TimeSpan.FromSeconds(5))) break;
+                                continue;
+                            }
+                            if (work == ScheduledWork.Full)
+                            {
+                                Logger.Info($"Наступил срок массовой смены (интервал {_config.IntervalDays} дн.).");
                                 processor.RunOnce();
                                 SaveLastRun(DateTime.Now);
                             }
-                            Logger.Info($"Дата следующей смены: {DateTime.Now.AddDays(_config.IntervalDays):yyyy-MM-dd HH:mm}");
+                            else
+                            {
+                                processor.RunExpiryCheck(_stopEvent);
+                            }
                         }
-                        catch (Exception ex)
-                        {
-                            Logger.Error("Ошибка цикла обработки (продолжаем работу)", ex);
-                        }
-                    }
-                    else
-                    {
-                        var next = GetLastRun().AddDays(_config.IntervalDays);
-                        Logger.Info($"Срок смены ещё не наступил. Следующая попытка не раньше {next:yyyy-MM-dd HH:mm}.");
                     }
                 }
                 catch (Exception ex)
