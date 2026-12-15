@@ -12,6 +12,11 @@ namespace PaswordChService
     public sealed class OneTimePasswordClient : IDisposable
     {
         private readonly HttpClient _http;
+        internal const int TimeoutSeconds = 30;
+        internal sealed class ApiException : Exception
+        {
+            internal ApiException(string message) : base(message) { }
+        }
 
         public OneTimePasswordClient(string baseUrl, string apiKey, bool ignoreSslErrors = false)
         {
@@ -20,7 +25,7 @@ namespace PaswordChService
             if (string.IsNullOrWhiteSpace(apiKey))
                 throw new ArgumentException("apiKey не задан", nameof(apiKey));
 
-            var handler = new HttpClientHandler();
+            var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false };
 
             if (ignoreSslErrors)
             {
@@ -31,7 +36,7 @@ namespace PaswordChService
             _http = new HttpClient(handler)
             {
                 BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/"),
-                Timeout = TimeSpan.FromSeconds(15)
+                Timeout = TimeSpan.FromSeconds(TimeoutSeconds)
             };
             _http.DefaultRequestHeaders.Add("X-Api-Key", apiKey);
         }
@@ -51,15 +56,15 @@ namespace PaswordChService
             using (var content = new StringContent(payload, Encoding.UTF8, "application/json"))
             using (var resp = _http.PostAsync("Api.ashx", content).GetAwaiter().GetResult())
             {
-                var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-
                 if (!resp.IsSuccessStatusCode)
-                    throw new Exception($"API HTTP {(int)resp.StatusCode}");
+                    throw new ApiException($"API HTTP {(int)resp.StatusCode}");
 
+                if (resp.Content == null) throw new ApiException("Пустой ответ API");
+                var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                 var result = new System.Web.Script.Serialization.JavaScriptSerializer()
                     .Deserialize<OneTimePasswordResult>(body);
                 if (result == null || string.IsNullOrEmpty(result.Url))
-                    throw new Exception("Ответ API не содержит url.");
+                    throw new ApiException("Ответ API не содержит url");
                 if (result.ExpiresMinutes < 1) result.ExpiresMinutes = ttlMinutes;
                 // Старый API выдавал только одноразовые ссылки.
                 if (result.MaxViews < 1) result.MaxViews = 1;

@@ -130,6 +130,12 @@ namespace PaswordChService
                     SendOnce(to, subject, body, isHtml);
                     return;
                 }
+                catch (SmtpException ex) when (IsTimeout(ex))
+                {
+                    // После тайм-аута сервер мог принять DATA. Не дублируем пароль автоматически.
+                    Logger.Warn($"Тайм-аут SMTP для {to} (лимит {_cfg.SmtpTimeoutMs} мс). Приём неизвестен, проверьте журнал почтового сервера.");
+                    throw;
+                }
                 catch (SmtpException ex) when (IsTemporary(ex))
                 {
                     lastEx = ex;
@@ -143,7 +149,7 @@ namespace PaswordChService
                 }
                 catch (SmtpException ex)
                 {
-                    Logger.Error($"SMTP отказал навсегда при отправке на {to}: {ex.StatusCode} {ex.Message}", ex);
+                    Logger.Error($"Ошибка SMTP при отправке на {to}: {ex.StatusCode} {ex.Message}");
                     throw;
                 }
             }
@@ -173,6 +179,21 @@ namespace PaswordChService
 
                 client.Send(msg);
             }
+        }
+
+        internal static bool IsTimeout(SmtpException ex)
+        {
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                if (e is TimeoutException || (e is WebException web && web.Status == WebExceptionStatus.Timeout) ||
+                    (e is System.Net.Sockets.SocketException socket &&
+                     socket.SocketErrorCode == System.Net.Sockets.SocketError.TimedOut))
+                    return true;
+            }
+            // .NET Framework может вернуть GeneralFailure без InnerException.
+            return ex.StatusCode == SmtpStatusCode.GeneralFailure &&
+                (ex.Message.IndexOf("время ожидания", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 ex.Message.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private static bool IsTemporary(SmtpException ex)
@@ -343,7 +364,8 @@ namespace PaswordChService
                 rows.Append("<td style=\"padding:11px 16px;border-bottom:1px solid #eaeaea;color:#555555;\">")
                     .Append(EmailTemplate.Html(r.Email)).Append("</td>");
                 rows.Append("<td style=\"padding:11px 16px;border-bottom:1px solid #eaeaea;\">")
-                    .Append("<span style=\"display:inline-block;padding:3px 10px;background:#ffcc00;color:#0a0a0a;font-size:11px;font-weight:800;letter-spacing:1px;\">OK</span>")
+                    .Append(r.SmtpAccepted == false ? "Пароль изменён. Приём письма не подтверждён" :
+                            r.SmtpAccepted == true ? "Пароль изменён. SMTP принял письмо" : "Пароль изменён")
                     .Append("</td>");
                 rows.Append("</tr>");
             }

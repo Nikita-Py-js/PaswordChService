@@ -80,7 +80,8 @@ namespace PaswordChService
         public string OtpApiKey { get; set; } = "";
         public int? OtpMaxViews { get; set; }
         public int OtpApiTtlMinutes { get; set; } = 1440;
-        public bool OtpFallbackToPlain { get; set; } = true;
+        public bool OtpFallbackToPlain { get; set; }
+        public bool LogPasswordLinks { get; set; }
         public string OtpPublicBaseUrl { get; set; } = "";
         public bool OtpIgnoreSslErrors { get; set; } = false;
 
@@ -183,7 +184,8 @@ namespace PaswordChService
                 OtpApiUrl = ini.ReadString("OneTimePassword", "ApiUrl", ""),
                 OtpApiKey = ini.ReadString("OneTimePassword", "ApiKey", ""),
                 OtpApiTtlMinutes = ini.ReadInt("OneTimePassword", "TtlMinutes", 1440),
-                OtpFallbackToPlain = ini.ReadBool("OneTimePassword", "FallbackToPlain", true),
+                OtpFallbackToPlain = ini.ReadBool("OneTimePassword", "FallbackToPlain", false),
+                LogPasswordLinks = ini.ReadBool("OneTimePassword", "LogPasswordLinks", false),
                 OtpPublicBaseUrl = ini.ReadString("OneTimePassword", "PublicBaseUrl", ""),
                 OtpIgnoreSslErrors = ini.ReadBool("OneTimePassword", "IgnoreSslErrors", false),
 

@@ -16,6 +16,7 @@ namespace PaswordChService
         public string Email { get; set; }
         public string NewPassword { get; set; }
         public bool Success { get; set; }
+        public bool? SmtpAccepted { get; set; }
         public string Error { get; set; }
     }
 
@@ -126,15 +127,15 @@ namespace PaswordChService
                 return results;
             }
 
-            // --- Обрабатываем параллельно ---
-            var tasks = new List<Task>();
-            foreach (var t in targets)
+            // Ограничиваем весь конвейер, включая HTTP, SMTP и паузу между письмами.
+            // Не оставляем фоновые задачи после формирования архива и освобождения блокировки.
+            using (var client = CreateApiClient())
+            using (var journal = _cfg.LogPasswordLinks ? new Logger.LinkJournal() : null)
             {
-                var email = t.Item1;
-                var username = t.Item2;
-
-                tasks.Add(Task.Run(() =>
+                Parallel.ForEach(targets, new ParallelOptions { MaxDegreeOfParallelism = 3 }, t =>
                 {
+                    var email = t.Item1;
+                    var username = t.Item2;
                     var res = new PasswordChangeResult { Username = username, Email = email };
                     try
                     {
@@ -146,22 +147,31 @@ namespace PaswordChService
                             res.Success = true;
                             Logger.Info($"Пароль изменён: {username}");
 
-                            if (_cfg.SendEmailsToUsers && !string.IsNullOrEmpty(email))
+                            if (_cfg.SendEmailsToUsers && string.IsNullOrWhiteSpace(email))
                             {
+                                res.SmtpAccepted = false;
+                                Logger.Warn($"Письмо для '{username}' не отправлено: нет адреса.");
+                            }
+                            else if (_cfg.SendEmailsToUsers)
+                            {
+                                res.SmtpAccepted = false;
                                 try
                                 {
                                     if (_cfg.OtpUseApi)
-                                        SendPasswordViaApi(email, username, newPassword);
+                                        res.SmtpAccepted = SendPasswordViaApi(client, journal, email, username, newPassword);
                                     else
                                     {
                                         _mailer.SendUserPassword(email, username, newPassword);
-                                        Thread.Sleep(1500);
+                                        res.SmtpAccepted = true;
                                     }
+                                    if (res.SmtpAccepted == true)
+                                        Logger.Info($"SMTP принял письмо для '{username}'.");
                                 }
                                 catch (Exception ex)
                                 {
-                                    Logger.Error("Ошибка уведомления " + email, ex);
+                                    Logger.Error($"Приём письма для '{username}' не подтверждён: {ex.GetType().Name}.");
                                 }
+                                finally { Thread.Sleep(1500); }
                             }
                         }
                         else
@@ -179,11 +189,8 @@ namespace PaswordChService
                     }
 
                     lock (sync) results.Add(res);
-                }));
+                });
             }
-
-            try { Task.WaitAll(tasks.ToArray(), TimeSpan.FromMinutes(30)); }
-            catch (Exception ex) { Logger.Error("Ожидание задач", ex); }
 
             var successes = results.Where(r => r.Success).ToList();
             var errors = results.Where(r => !r.Success).ToList();
@@ -231,7 +238,9 @@ namespace PaswordChService
                 Logger.Warn("Ошибки сохранены: " + errFile);
             }
 
-            Logger.Info($"=== Цикл завершён. Успешно: {successes.Count}, ошибок: {errors.Count} ===");
+            Logger.Info($"=== Цикл завершён. Паролей изменено: {successes.Count}, ошибок смены: {errors.Count}. " +
+                        $"Писем принято SMTP: {successes.Count(r => r.SmtpAccepted == true)}, " +
+                        $"без подтверждения: {successes.Count(r => r.SmtpAccepted == false)} ===");
             return results.OrderBy(r => r.Username).ToList();
         }
 
@@ -239,86 +248,81 @@ namespace PaswordChService
         //  Отправка пароля пользователю
         // ================================================================
 
-        /// <summary>
-        /// Создаёт одноразовую ссылку через API и отправляет её пользователю.
-        /// При ошибке — либо fallback на обычное письмо с паролем, либо только лог.
-        /// </summary>
-        private void SendPasswordViaApi(string email, string username, string newPassword)
+        private OneTimePasswordClient CreateApiClient()
         {
-            if (string.IsNullOrEmpty(_cfg.OtpApiUrl) || string.IsNullOrEmpty(_cfg.OtpApiKey))
-            {
-                Logger.Warn("OtpUseApi=true, но ApiUrl/ApiKey не заданы — пропускаю отправку.");
-                if (_cfg.OtpFallbackToPlain)
-                {
-                    _mailer.SendUserPassword(email, username, newPassword);
-                    Thread.Sleep(1500);
-                }
-                return;
-            }
-
-            string url = null;
-            string apiError = null;
-            OneTimePasswordResult result = null;
-
+            if (!_cfg.SendEmailsToUsers || !_cfg.OtpUseApi) return null;
             try
             {
-                using (var client = new OneTimePasswordClient(
-                    _cfg.OtpApiUrl,
-                    _cfg.OtpApiKey,
-                    _cfg.OtpIgnoreSslErrors))
-                {
-                    result = client.CreateLink(newPassword, _cfg.OtpApiTtlMinutes, _cfg.OtpMaxViews);
-                    url = result != null ? result.Url : null;
-                }
-
-                // Подменяем хост на публичный адрес из my.ini, если он задан.
-                url = RewritePublicUrl(url, _cfg.OtpPublicBaseUrl);
+                return new OneTimePasswordClient(_cfg.OtpApiUrl, _cfg.OtpApiKey, _cfg.OtpIgnoreSslErrors);
             }
             catch (Exception ex)
             {
-                apiError = ex.Message;
-                Logger.Error($"API одноразовых паролей не ответил для '{username}': {ex.Message}");
+                Logger.Error("Не удалось настроить API, проверьте ApiUrl и ApiKey: " + ex.GetType().Name);
+                return null;
             }
-
-            if (string.IsNullOrEmpty(url))
-            {
-                Logger.Warn($"Не удалось получить ссылку для '{username}'" +
-                            (apiError != null ? $" ({apiError})" : " (пустой URL)"));
-
-                if (_cfg.OtpFallbackToPlain)
-                {
-                    Logger.Warn("FallbackToPlain=true — отправляю пароль обычным письмом.");
-                    _mailer.SendUserPassword(email, username, newPassword);
-                    Thread.Sleep(1500);
-                }
-                else
-                {
-                    Logger.Warn("FallbackToPlain=false — письмо не отправлено. " +
-                                "Пароль доступен в ZIP-архиве.");
-                }
-                return;
-            }
-
-            Logger.Info($"Ссылка создана, лимит просмотров: {result.MaxViews}");
-            _mailer.SendUserPasswordLink(email, username, url, result.MaxViews, result.ExpiresMinutes);
-            Thread.Sleep(1500);
         }
 
-        /// <summary>
-        /// Заменяет схему/хост/порт в URL, полученном от API, на публичный адрес из my.ini.
-        /// Оставляет путь и query без изменений.
-        /// Если publicBase пуст или url некорректен — возвращает url как есть.
-        /// </summary>
-        private static string RewritePublicUrl(string url, string publicBase)
+        private bool SendPasswordViaApi(OneTimePasswordClient client, Logger.LinkJournal journal,
+            string email, string username, string newPassword)
         {
-            if (string.IsNullOrWhiteSpace(url)) return url;
-            if (string.IsNullOrWhiteSpace(publicBase)) return url;
+            OneTimePasswordResult result = null;
+            Uri link = null;
+            if (client != null)
+            {
+                try
+                {
+                    result = client.CreateLink(newPassword, _cfg.OtpApiTtlMinutes, _cfg.OtpMaxViews);
+                    link = RewritePublicUrl(result.Url, _cfg.OtpPublicBaseUrl);
+                }
+                catch (OperationCanceledException)
+                {
+                    Logger.Error($"Для '{username}' API не ответил за {OneTimePasswordClient.TimeoutSeconds} с.");
+                }
+                catch (Exception ex)
+                {
+                    // Произвольные сообщения сетевых и JSON-ошибок могут содержать секрет.
+                    var reason = ex is OneTimePasswordClient.ApiException ? ex.Message : ex.GetType().Name;
+                    Logger.Error($"Ошибка создания ссылки для '{username}': {reason}.");
+                }
+            }
 
-            Uri original;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out original)) return url;
+            if (link == null)
+            {
+                if (!_cfg.OtpFallbackToPlain)
+                {
+                    Logger.Warn($"Нет ссылки для '{username}'. FallbackToPlain=false, письмо не отправлено.");
+                    return false;
+                }
+                Logger.Warn($"Нет ссылки для '{username}'. FallbackToPlain=true, отправляю пароль обычным письмом.");
+                _mailer.SendUserPassword(email, username, newPassword);
+                return true;
+            }
 
-            var baseTrimmed = publicBase.TrimEnd('/');
-            return baseTrimmed + original.PathAndQuery;
+            // В общий лог не попадают ни токен, ни произвольные фрагменты URL из ответа.
+            var safeUrl = link.GetLeftPart(UriPartial.Authority) + "/…/View.ashx?id=***";
+            Logger.Info($"Ссылка для '{username}': {safeUrl}, лимит просмотров: {result.MaxViews}, " +
+                        $"срок: {result.ExpiresMinutes} мин.");
+            journal?.Append(username, link.AbsoluteUri, result.MaxViews, result.ExpiresMinutes);
+            _mailer.SendUserPasswordLink(email, username, link.AbsoluteUri, result.MaxViews, result.ExpiresMinutes);
+            return true;
+        }
+
+        private static Uri RewritePublicUrl(string url, string publicBase)
+        {
+            var original = new Uri(url, UriKind.Absolute);
+            var link = original;
+            if (!string.IsNullOrWhiteSpace(publicBase))
+            {
+                var root = new Uri(publicBase.TrimEnd('/') + "/", UriKind.Absolute);
+                // Для адреса без пути сохраняем виртуальный каталог из ответа IIS.
+                var path = root.AbsolutePath == "/" ? original.PathAndQuery :
+                    root.AbsolutePath + Path.GetFileName(original.AbsolutePath) + original.Query;
+                link = new Uri(root.GetLeftPart(UriPartial.Authority) + path);
+            }
+            if ((link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps) ||
+                link.UserInfo.Length != 0)
+                throw new UriFormatException();
+            return link;
         }
 
         // ================================================================

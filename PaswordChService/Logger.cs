@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
 
 namespace PaswordChService
 {
@@ -67,6 +70,60 @@ namespace PaswordChService
                 EventLog.WriteEntry(EventSource, message, type);
             }
             catch { }
+        }
+
+        // Один файл на цикл. Ссылки нельзя передавать в Write (Event Log и консоль).
+        internal sealed class LinkJournal : IDisposable
+        {
+            private StreamWriter _writer;
+            private bool _failed;
+
+            internal void Append(string username, string url, int views, int minutes)
+            {
+                lock (this)
+                {
+                    if (_failed) return;
+                    try
+                    {
+                        if (_writer == null)
+                        {
+                            var security = new FileSecurity();
+                            security.SetAccessRuleProtection(true, false);
+                            foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+                                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null),
+                                    FileSystemRights.FullControl, AccessControlType.Allow));
+
+                            var dir = Path.Combine(_logDir, "Private");
+                            Directory.CreateDirectory(dir);
+                            var path = Path.Combine(dir, $"links_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.txt");
+                            // ACL задаётся при создании. Не открываем существующие файлы.
+                            var stream = new FileStream(path, FileMode.CreateNew,
+                                FileSystemRights.Write | FileSystemRights.ReadPermissions, FileShare.Read, 4096,
+                                FileOptions.None, security);
+                            try
+                            {
+                                if (!stream.GetAccessControl().AreAccessRulesProtected)
+                                    throw new UnauthorizedAccessException();
+                                _writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
+                            }
+                            catch { stream.Dispose(); throw; }
+                            Info("Закрытый журнал ссылок: " + path);
+                        }
+                        _writer.WriteLine($"{DateTimeOffset.Now:o}\t{username}\t{views}\t{minutes}\t{url}");
+                    }
+                    catch (Exception ex)
+                    {
+                        _failed = true;
+                        Error("Запись закрытого журнала отключена до конца цикла: " + ex.GetType().Name);
+                    }
+                }
+            }
+
+            public void Dispose()
+            {
+                try { _writer?.Dispose(); }
+                catch (IOException) { Error("Не удалось закрыть журнал ссылок."); }
+            }
         }
 
         public static void ArchiveOldLogs(string logDir, int olderThanHours = 24)
